@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { InvoiceValidationError } from '../../src/index.js';
-import { ISSUER, PNG, RECIPIENT, UID, fullInput, invoiceInput, text } from '../fixtures.js';
+import { CREDITOR, IBAN, ISSUER, ISSUER_HK, PNG, RECIPIENT, UID, fullInput, invoiceInput, text } from '../fixtures.js';
 import { type Text, colorAt, find, logo, render, textsOf, near } from '../render.js';
 
 /** The texts of the first page within a band of baselines, in millimetres. */
@@ -130,6 +130,15 @@ describe('address window', () => {
     expect(find(pages[0], 'Allemagne').y).toBeCloseTo(58 + 3 * 4.4, 1);
     expect(find(pages[0], 'Suisse').x + find(pages[0], 'Suisse').width).toBeCloseTo(190, 1);
     find(pages[0], 'Max Muster & Söhne, Musterstrasse 123, 8000 Seldwyla, Suisse');
+  });
+
+  it('prints an address without postal code, and Hong Kong by its usual name', async () => {
+    const { pages } = await render(invoiceInput({ issuer: ISSUER_HK, payment: { account: IBAN, creditor: CREDITOR } }));
+    find(pages[0], 'Max Muster Limited, 1 Muster Road, Central, Hong Kong');
+    // The details of the issuer: the street, the town alone, the country.
+    const y = (line: string): number => find(pages[0], line).y;
+    expect(y('Central')).toBeCloseTo(y('1 Muster Road') + 3.8, 1);
+    expect(y('Hong Kong')).toBeCloseTo(y('Central') + 3.8, 1);
   });
 
   it('closes up the lines of an incomplete address', async () => {

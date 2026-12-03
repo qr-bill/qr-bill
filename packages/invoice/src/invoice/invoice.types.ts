@@ -5,7 +5,7 @@
  * @module
  */
 
-import type { Currency, IssueCode, IssuePath, Language, QRBill } from '@qr-bill/core';
+import type { Address, Currency, IssueCode, IssuePath, Language, QRBill } from '@qr-bill/core';
 import type { InvoiceProvidedTotals, InvoiceTotals } from '../amounts/amounts.types.js';
 import type { InvoiceItem, InvoiceLine } from '../items/items.types.js';
 import type {
@@ -44,8 +44,17 @@ export interface InvoiceMentions {
 
 /** The payment part. Its amount is always the total of the invoice. */
 export interface InvoicePayment {
-  /** IBAN or QR-IBAN of the issuer, from Switzerland or Liechtenstein; spaces and lower case are accepted. */
+  /**
+   * IBAN or QR-IBAN of the creditor (the issuer, or `creditor`), from Switzerland or Liechtenstein; spaces and lower
+   * case are accepted.
+   */
   readonly account: string;
+  /**
+   * The holder of the account, when it is not the issuer: the owner of the company, a factoring company, a parent
+   * company… Printed as the creditor of the payment part and of the receipt instead of the issuer, whose name and
+   * address stay on the invoice. It follows the rules of the QR-bill: name, postal code, town and country required.
+   */
+  readonly creditor?: Address | undefined;
   /** QR reference (with a QR-IBAN) or Creditor Reference (`RF…`); optional. */
   readonly reference?: string | undefined;
   /** Message of the payment part; by default the title and the number of the invoice. Max. 140 characters. */

@@ -12,7 +12,7 @@ The same invoice as a [PDF](assets/invoice-business.pdf); the other themes: [sta
 
 - **The invoice is always produced.** Only the form of the data is checked: types, lengths, numbers, dates, the UID, the e-mail, and the QR-bill of the payment part, which must be valid since a wrong one would make the payment go astray. What the invoice says is the issuer's business: no legal mention is required (see [what Swiss law asks of an invoice](#what-swiss-law-asks-of-an-invoice)).
 - **Nothing overflows.** Every text field has a maximum length, and a maximum number of lines for the longer ones; [`INVOICE_LIMITS`](#schema) exports them for the `maxlength` of a form. The layout wraps a text within its zone, and shortens it with "…" only as a last resort.
-- **The addresses are those of the QR-bill.** The name and structured address of the issuer and of the recipient are also the creditor and the debtor of the payment part: they follow its rules (character set, lengths, country code). Up to two free lines each are printed on the invoice only.
+- **The payment part is strict, the invoice is not.** What is printed on the payment part follows the SIX Implementation Guidelines to the letter; the rest of the invoice asks only for what it needs to be read. The issuer and the recipient are also the creditor and the debtor of the payment part, unless `payment.creditor` names another holder of the account: their names and structured addresses follow the rules of the QR-bill (character set, lengths, country code), and a postal code is required only from an address printed on the payment part, so that an invoice also serves a country without postal codes. Up to two free lines each are printed on the invoice only.
 - **Five languages**: German, French, Italian, Romansh and English, for the invoice and its payment part.
 - **No floating-point money.** Amounts, prices, quantities and rates are read as decimal strings (or numbers with the decimals allowed) and computed exactly in integers.
 
@@ -59,7 +59,7 @@ It runs on Node, like `@qr-bill/pdfkit`, whose fonts it uses. A page with its pa
 
 - **Letterhead**: the logo (see [The logo](#the-logo)), fitted in a box of 50 × 18 mm in the top left corner, or the name of the issuer in large type, on two lines at most.
 - **Details of the issuer**: its name when a logo stands for it, its free lines, address, phones, e-mail, contact and UID (followed by MWST, TVA or IVA when it is registered for VAT).
-- **Address window**: on the left by default (the issuer's details then go in the right column), on the right with `addressWindow: 'right'` (the details then go under the letterhead). As Swiss Post asks, the window holds a single line with the sender, separated from the address by a rule, and nothing frames the address. When the issuer and the recipient are in different countries, both addresses end with the name of their country, in the language of the invoice.
+- **Address window**: on the left by default (the issuer's details then go in the right column), on the right with `addressWindow: 'right'` (the details then go under the letterhead). As Swiss Post asks, the window holds a single line with the sender, separated from the address by a rule, and nothing frames the address. When the issuer and the recipient are in different countries, both addresses end with the name of their country, in the language of the invoice; Hong Kong and Macao are named as on a letter ("Hong Kong", not "R.A.S. chinoise de Hong Kong"). An address without postal code has its town alone on its last line but one.
 - **Title and details**: the title, then a grid of five columns with the number, the dates, the period, the references and the details added (`extraFields`); then the subject and the introduction.
 - **Lines**: a table whose columns are those the lines use, each as wide as its widest number; the descriptions take the room left and wrap. Over several pages, the header of the table is repeated, and a row never splits.
 - **Totals**: on the right, the subtotal (when something lies between it and the total), the VAT of each rate, the rounding and the total; the VAT included in the prices comes after the total. On the left, beside them, the mentions and the remarks. Both stay together on one page. Then the closing text.
@@ -153,7 +153,7 @@ The limits are in characters (Unicode code points). "—" means no limit beyond 
 | `issuer.name`           | text    | yes      | 70     | Name or company, as on the payment part                                            |
 | `issuer.street`         | text    | no       | 70     | Street or P.O. box                                                                 |
 | `issuer.buildingNumber` | text    | no       | 16     | Building number                                                                    |
-| `issuer.postalCode`     | text    | yes      | 16     | Postal code, without country prefix                                                |
+| `issuer.postalCode`     | text    | see text | 16     | Without country prefix; required if the issuer is the creditor of the payment part |
 | `issuer.town`           | text    | yes      | 35     | Town                                                                               |
 | `issuer.country`        | text    | yes      | —      | Two-letter ISO 3166-1 code: `CH`. Printed when the recipient is in another country |
 | `issuer.logo`           | bytes   | no       | 2 MB   | A PNG or JPEG file (`Uint8Array` or `Buffer`), see [The logo](#the-logo)           |
@@ -172,7 +172,7 @@ The limits are in characters (Unicode code points). "—" means no limit beyond 
 | `recipient.name`           | text   | yes      | 70     | Name or company, as on the payment part                                                                                                 |
 | `recipient.street`         | text   | no       | 70     | Street or P.O. box                                                                                                                      |
 | `recipient.buildingNumber` | text   | no       | 16     | Building number                                                                                                                         |
-| `recipient.postalCode`     | text   | yes      | 16     | Postal code, without country prefix                                                                                                     |
+| `recipient.postalCode`     | text   | see text | 16     | Postal code, without country prefix; required when the invoice has a payment part, optional otherwise                                   |
 | `recipient.town`           | text   | yes      | 35     | Town                                                                                                                                    |
 | `recipient.country`        | text   | yes      | —      | Two-letter ISO 3166-1 code. Printed on the last line of the address when it is not the issuer's country, in the language of the invoice |
 | `recipient.extraLines`     | text[] | no       | 2 × 70 | Lines under the name, on the invoice only: a department, "c/o"…                                                                         |
@@ -203,12 +203,13 @@ Discounts, deposits and fees are ordinary lines, with negative amounts where nee
 
 ### Payment part
 
-| Field                        | Type | Required | Limit | Description                                                                      |
-| ---------------------------- | ---- | -------- | ----- | -------------------------------------------------------------------------------- |
-| `payment.account`            | text | yes      | —     | IBAN or QR-IBAN of the issuer, from Switzerland or Liechtenstein                 |
-| `payment.reference`          | text | no       | —     | QR reference (with a QR-IBAN) or Creditor Reference (`RF…`)                      |
-| `payment.message`            | text | no       | —     | 140 characters with the billing information; by default the title and the number |
-| `payment.billingInformation` | text | no       | —     | Coded billing information starting with `//`, e.g. Swico                         |
+| Field                        | Type    | Required | Limit | Description                                                                                                                                                                                    |
+| ---------------------------- | ------- | -------- | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `payment.account`            | text    | yes      | —     | IBAN or QR-IBAN of the creditor, from Switzerland or Liechtenstein                                                                                                                             |
+| `payment.creditor`           | address | no       | —     | The holder of the account when it is not the issuer: `{ name, street?, buildingNumber?, postalCode, town, country }`, with the limits of the issuer; see [the payment part](#the-payment-part) |
+| `payment.reference`          | text    | no       | —     | QR reference (with a QR-IBAN) or Creditor Reference (`RF…`)                                                                                                                                    |
+| `payment.message`            | text    | no       | —     | 140 characters with the billing information; by default the title and the number                                                                                                               |
+| `payment.billingInformation` | text    | no       | —     | Coded billing information starting with `//`, e.g. Swico                                                                                                                                       |
 
 Without `payment`, the invoice has no payment part.
 
@@ -243,13 +244,47 @@ With `totals`, the amounts given are printed as they are, and nothing is compute
 
 ## The payment part
 
-Its amount is always the total of the invoice. Its creditor is the issuer, its debtor the recipient.
+Its amount is always the total of the invoice. Its debtor is the recipient, and its creditor the issuer, unless `payment.creditor` names another holder of the account.
 
 - **A positive total** is the amount to pay.
 - **A total of 0.00** makes the payment part a notification, as chapter 4.4 of the SIX Implementation Guidelines requires: its message becomes "DO NOT USE FOR PAYMENT" in the language of the invoice ("NE PAS UTILISER POUR LE PAIEMENT", "NICHT ZUR ZAHLUNG VERWENDEN"…).
 - **A negative total** (a credit note) has no payment part; the invoice is produced all the same.
 
-A problem of the payment part is reported where it is in the invoice: `['payment', 'account']`, `['payment', 'reference']`, `['currency']` for a QR-IBAN with euros. The codes are those of the QR-bill (`invalid_iban`, `qr_iban_requires_qr_reference`…).
+A problem of the payment part is reported where it is in the invoice: `['payment', 'account']`, `['payment', 'reference']`, `['payment', 'creditor', 'postalCode']`, `['currency']` for a QR-IBAN with euros. The codes are those of the QR-bill (`invalid_iban`, `qr_iban_requires_qr_reference`…).
+
+### Paid to another holder of the account
+
+A company may be paid on the account of its owner, of a factoring company or of its parent company. `payment.creditor` names that holder: the payment part and the receipt print it under the account, and the Swiss QR Code carries it, while the letterhead, the details and the sender line stay the issuer's. Nothing else is printed about it: say it in `notes` if the recipient should know why.
+
+```ts
+const pdf = await createInvoicePDF({
+  language: 'en',
+  date: '2026-11-20',
+  issuer: { name: 'Muster Consulting Limited', street: '1 Muster Road', town: 'Central', country: 'HK' },
+  recipient: {
+    name: 'Pia-Maria Rutschmann-Schnyder',
+    street: 'Grosse Marktgasse',
+    buildingNumber: '28',
+    postalCode: '9400',
+    town: 'Rorschach',
+    country: 'CH',
+  },
+  items: [{ description: 'Software development', quantity: 10, unit: 'days', unitPrice: '500' }],
+  payment: {
+    account: 'CH58 0079 1123 0008 8901 2',
+    creditor: {
+      name: 'Simon Muster',
+      street: 'Musterstrasse',
+      buildingNumber: '1',
+      postalCode: '8000',
+      town: 'Seldwyla',
+      country: 'CH',
+    },
+  },
+});
+```
+
+The issuer, in Hong Kong, has no postal code: it needs none, since it is not printed on the payment part. The creditor follows the rules of the QR-bill, its postal code included.
 
 ## What Swiss law asks of an invoice
 

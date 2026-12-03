@@ -1,6 +1,8 @@
 /**
- * Validation of the issuer and the recipient. Their names and structured addresses are checked with the validators
- * of the QR-bill, since they are also the creditor and the debtor of the payment part.
+ * Validation of the issuer, the recipient and the creditor of the payment part when it is not the issuer. Their names
+ * and structured addresses are checked with the validators of the QR-bill, since they are, or may be, printed on the
+ * payment part. A postal code is required only from an address printed there, as the QR-bill requires: the body of
+ * the invoice also serves countries without postal codes.
  *
  * @module
  */
@@ -30,13 +32,17 @@ import { formatUID } from '../uid/uid.js';
 import { validateUID } from '../uid/uid.validator.js';
 import type { InvoiceIssuerData, InvoiceLogo, InvoiceRecipientData } from './parties.types.js';
 
-/** A field of an address, checked by the validator of the QR-bill. */
+/** An address whose postal code is required only when it is printed on the payment part. */
+type PartyAddress = Omit<Address, 'postalCode'> & { postalCode?: string };
+
+/** A field of an address, checked by the validator of the QR-bill; `required` explains a missing value. */
 function readAddressField(
   value: unknown,
   path: IssuePath,
   validate: (text: string) => TextStatus,
   max: number,
   issues: IssueList,
+  required = 'Required',
 ): string | undefined {
   if (!isAbsent(value) && typeof value !== 'string') {
     issues.add('invalid_type', path, `Expected a string, received ${typeof value}`);
@@ -46,7 +52,7 @@ function readAddressField(
   const status = validate(text);
   if (status === 'valid') return text === '' ? undefined : text;
   const messages = {
-    required: 'Required',
+    required,
     invalid_characters: 'Characters not allowed on the payment part of a QR-bill',
     too_long: `At most ${max} characters, received ${[...text].length}`,
   };
@@ -54,8 +60,16 @@ function readAddressField(
   return undefined;
 }
 
-/** The structured address of the issuer or the recipient, with the rules of the QR-bill. */
-function readAddress(value: Record<string, unknown>, path: IssuePath, issues: IssueList): Address | undefined {
+/**
+ * The structured address of the issuer, the recipient or the creditor, with the rules of the QR-bill. Its postal code
+ * is required when `postalCode` says why: the address is printed on the payment part (IG v2.4, chapter 4.2.2).
+ */
+function readAddress(
+  value: Record<string, unknown>,
+  path: IssuePath,
+  postalCode: { readonly required: string } | undefined,
+  issues: IssueList,
+): PartyAddress | undefined {
   const L = INVOICE_LIMITS.recipient;
   const name = readAddressField(value['name'], [...path, 'name'], validateName, L.name, issues);
   const street = readAddressField(value['street'], [...path, 'street'], validateStreet, L.street, issues);
@@ -66,21 +80,23 @@ function readAddress(value: Record<string, unknown>, path: IssuePath, issues: Is
     L.buildingNumber,
     issues,
   );
-  const postalCode = readAddressField(
+  const postal = readAddressField(
     value['postalCode'],
     [...path, 'postalCode'],
-    validatePostalCode,
+    postalCode === undefined ? (text) => (text === '' ? 'valid' : validatePostalCode(text)) : validatePostalCode,
     L.postalCode,
     issues,
+    postalCode?.required,
   );
   const town = readAddressField(value['town'], [...path, 'town'], validateTown, L.town, issues);
   const country = readCountry(value['country'], [...path, 'country'], issues);
-  if (name === undefined || postalCode === undefined || town === undefined || country === undefined) return undefined;
+  if (name === undefined || town === undefined || country === undefined) return undefined;
+  if (postalCode !== undefined && postal === undefined) return undefined;
   return {
     name,
     ...(street !== undefined && { street }),
     ...(buildingNumber !== undefined && { buildingNumber }),
-    postalCode,
+    ...(postal !== undefined && { postalCode: postal }),
     town,
     country,
   };
@@ -102,14 +118,16 @@ function readCountry(value: unknown, path: IssuePath, issues: IssueList): string
  * Reads the issuer: its name and address with the rules of the QR-bill, its logo, its contacts and its UID.
  *
  * @param value - The issuer, as given.
+ * @param creditor - Whether the issuer is the creditor of the payment part: its postal code is then required.
  * @param issues - Where problems are reported.
  * @returns The issuer, normalized, or `undefined` when its name or address is invalid.
  */
-export function readIssuer(value: unknown, issues: IssueList): InvoiceIssuerData | undefined {
+export function readIssuer(value: unknown, creditor: boolean, issues: IssueList): InvoiceIssuerData | undefined {
   const record = readRecord(value, ['issuer'], issues);
   if (record === undefined) return undefined;
   const L = INVOICE_LIMITS.issuer;
-  const address = readAddress(record, ['issuer'], issues);
+  const postalCode = creditor ? { required: 'Required: the issuer is the creditor of the payment part' } : undefined;
+  const address = readAddress(record, ['issuer'], postalCode, issues);
   const logo = readLogo(record['logo'], issues);
   const extraLines = readLines(record['extraLines'], ['issuer', 'extraLines'], L.extraLines, L.extraLine, issues);
   const phones = readLines(record['phones'], ['issuer', 'phones'], L.phones, L.phone, issues);
@@ -134,18 +152,37 @@ export function readIssuer(value: unknown, issues: IssueList): InvoiceIssuerData
  * Reads the recipient: its name and address with the rules of the QR-bill, its salutation and its extra lines.
  *
  * @param value - The recipient, as given.
+ * @param debtor - Whether the recipient is the debtor of a payment part: its postal code is then required.
  * @param issues - Where problems are reported.
  * @returns The recipient, normalized, or `undefined` when its name or address is invalid.
  */
-export function readRecipient(value: unknown, issues: IssueList): InvoiceRecipientData | undefined {
+export function readRecipient(value: unknown, debtor: boolean, issues: IssueList): InvoiceRecipientData | undefined {
   const record = readRecord(value, ['recipient'], issues);
   if (record === undefined) return undefined;
   const L = INVOICE_LIMITS.recipient;
   const salutation = readLine(record['salutation'], ['recipient', 'salutation'], L.salutation, issues);
-  const address = readAddress(record, ['recipient'], issues);
+  const postalCode = debtor ? { required: 'Required: the recipient is the debtor of the payment part' } : undefined;
+  const address = readAddress(record, ['recipient'], postalCode, issues);
   const extraLines = readLines(record['extraLines'], ['recipient', 'extraLines'], L.extraLines, L.extraLine, issues);
   if (address === undefined) return undefined;
   return { ...(salutation !== undefined && { salutation }), ...address, extraLines };
+}
+
+/**
+ * Reads the creditor named by the payment part, an account holder other than the issuer: its name and address, all
+ * printed on the payment part, with the rules of the QR-bill.
+ *
+ * @param value - The creditor, as given.
+ * @param issues - Where problems are reported, under `['payment', 'creditor']`.
+ * @returns The creditor, normalized, or `undefined` when it is invalid.
+ */
+export function readCreditor(value: unknown, issues: IssueList): Address | undefined {
+  const path = ['payment', 'creditor'];
+  const record = readRecord(value, path, issues);
+  if (record === undefined) return undefined;
+  const address = readAddress(record, path, { required: 'Required' }, issues);
+  // The postal code is required, so present in a valid address: the check only tells the type so.
+  return address?.postalCode === undefined ? undefined : { ...address, postalCode: address.postalCode };
 }
 
 /** The first bytes of a PNG file. */
