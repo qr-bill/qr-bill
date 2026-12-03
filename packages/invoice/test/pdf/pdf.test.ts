@@ -3,7 +3,7 @@ import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import { describe, expect, it } from 'vitest';
 import { decodeImage } from '../../../core/test/qr-code/decoder.js';
 import { InvoiceValidationError, createInvoicePDF, validateInvoice } from '../../src/index.js';
-import { QR_IBAN, QR_REFERENCE, fullInput, invoiceInput, text } from '../fixtures.js';
+import { CREDITOR, ISSUER_HK, QR_IBAN, QR_REFERENCE, fullInput, invoiceInput, text } from '../fixtures.js';
 import { allTexts, find, rasterize, render, textsOf } from '../render.js';
 
 /** The payment part is drawn when its title is printed. */
@@ -32,6 +32,23 @@ describe('createInvoicePDF', () => {
     expect(allTexts({ pdf, pages })).toContain(PAYMENT_PART);
     const decoded = await decodeImage(await rasterize(pdf, 2100));
     expect(decoded.map((result) => result.text)).toEqual([billOf(input)?.payload]);
+  });
+
+  it('prints the creditor named by the payment part on the slip, and the issuer on the invoice only', async () => {
+    const input = fullInput({
+      issuer: ISSUER_HK,
+      payment: { account: QR_IBAN, reference: QR_REFERENCE, creditor: CREDITOR },
+    });
+    const { pdf, pages } = await render(input);
+    expect(pages).toHaveLength(1);
+    // The bottom 105 mm of the page: the receipt and the payment part, each naming the creditor under the account.
+    const slip = textsOf(pages[0]).filter((line) => line.y > 297 - 105);
+    expect(slip.filter((line) => line.text === 'Simon Muster')).toHaveLength(2);
+    expect(slip.map((line) => line.text)).not.toContain('Max Muster Limited');
+    expect(find(pages[0], 'Max Muster Limited').y).toBeLessThan(297 - 105);
+    const decoded = await decodeImage(await rasterize(pdf, 2100));
+    expect(decoded.map((result) => result.text)).toEqual([billOf(input)?.payload]);
+    expect(billOf(input)?.creditor.name).toBe('Simon Muster');
   });
 
   it('stays light: a page with its payment slip weighs less than 60 KB', async () => {

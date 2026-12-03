@@ -2,7 +2,20 @@ import { describe, expect, it } from 'vitest';
 import type { InvoiceIssue } from '../../src/invoice/invoice.types.js';
 import { validateInvoice } from '../../src/invoice/invoice.validator.js';
 import { INVOICE_LIMITS } from '../../src/invoice/limits.js';
-import { IBAN, ISSUER, JPEG, PNG, QR_IBAN, QR_REFERENCE, RECIPIENT, UID, invoiceInput, text } from '../fixtures.js';
+import {
+  CREDITOR,
+  IBAN,
+  ISSUER,
+  ISSUER_HK,
+  JPEG,
+  PNG,
+  QR_IBAN,
+  QR_REFERENCE,
+  RECIPIENT,
+  UID,
+  invoiceInput,
+  text,
+} from '../fixtures.js';
 
 /** The issues of an invalid invoice, without their messages. */
 function issuesOf(input: unknown): Pick<InvoiceIssue, 'code' | 'path'>[] {
@@ -254,6 +267,36 @@ describe('validateInvoice: the payment part', () => {
     ]);
   });
 
+  it('pays the creditor named by the payment part instead of the issuer', () => {
+    const data = dataOf(
+      invoiceInput({
+        issuer: ISSUER_HK,
+        payment: { account: IBAN, creditor: { ...CREDITOR, name: ' Simon Muster ' } },
+      }),
+    );
+    expect(data.bill?.creditor).toEqual({ ...CREDITOR, account: 'CH5800791123000889012' });
+    expect(data.issuer).toEqual({ ...ISSUER_HK, extraLines: [], phones: [], vatRegistered: false });
+    expect(dataOf(invoiceInput({ payment: { account: IBAN, creditor: null } })).bill?.creditor.name).toBe(ISSUER.name);
+  });
+
+  it('checks the creditor named by the payment part with the rules of the QR-bill (chapter 4.2.2)', () => {
+    const issuesWith = (creditor: unknown, account = IBAN) =>
+      issuesOf(invoiceInput({ payment: { account, creditor } }));
+    expect(issuesWith('Simon Muster')).toEqual([{ code: 'invalid_type', path: ['payment', 'creditor'] }]);
+    expect(issuesWith({ ...CREDITOR, name: ' ', postalCode: undefined })).toEqual([
+      { code: 'required', path: ['payment', 'creditor', 'name'] },
+      { code: 'required', path: ['payment', 'creditor', 'postalCode'] },
+    ]);
+    expect(issuesWith({ ...CREDITOR, name: 'Simon 😀', country: 'CHE' })).toEqual([
+      { code: 'invalid_characters', path: ['payment', 'creditor', 'name'] },
+      { code: 'invalid_country', path: ['payment', 'creditor', 'country'] },
+    ]);
+    expect(issuesWith({ ...CREDITOR, town: '' }, 'CH00')).toEqual([
+      { code: 'required', path: ['payment', 'creditor', 'town'] },
+      { code: 'invalid_iban', path: ['payment', 'account'] },
+    ]);
+  });
+
   it('adds no problem of its own when the language or the total are wrong', () => {
     expect(
       issuesOf(
@@ -276,6 +319,53 @@ describe('validateInvoice: the payment part', () => {
         }),
       ),
     ).toEqual([{ code: 'out_of_range', path: ['items'] }]);
+  });
+});
+
+describe('validateInvoice: postal codes, required only on the payment part (chapter 4.2.2)', () => {
+  it('accepts addresses without postal code on an invoice without payment part', () => {
+    const data = dataOf(invoiceInput({ issuer: ISSUER_HK, recipient: { ...RECIPIENT, postalCode: '  ' } }));
+    expect(data.issuer).not.toHaveProperty('postalCode');
+    expect(data.recipient).not.toHaveProperty('postalCode');
+  });
+
+  it('requires the postal code of the issuer, the creditor, and of the recipient, the debtor', () => {
+    const result = validateInvoice(
+      invoiceInput({
+        issuer: ISSUER_HK,
+        recipient: { ...RECIPIENT, postalCode: undefined },
+        payment: { account: IBAN },
+      }),
+    );
+    expect(result.success ? [] : result.issues).toEqual([
+      {
+        code: 'required',
+        path: ['issuer', 'postalCode'],
+        message: 'Required: the issuer is the creditor of the payment part',
+      },
+      {
+        code: 'required',
+        path: ['recipient', 'postalCode'],
+        message: 'Required: the recipient is the debtor of the payment part',
+      },
+    ]);
+  });
+
+  it('does not require the postal code of an issuer that is not the creditor', () => {
+    const payment = { account: IBAN, creditor: CREDITOR };
+    expect(dataOf(invoiceInput({ issuer: ISSUER_HK, payment })).issuer).not.toHaveProperty('postalCode');
+    expect(
+      issuesOf(invoiceInput({ issuer: ISSUER_HK, recipient: { ...RECIPIENT, postalCode: undefined }, payment })),
+    ).toEqual([{ code: 'required', path: ['recipient', 'postalCode'] }]);
+  });
+
+  it('checks a postal code given even when it is optional', () => {
+    expect(issuesOf(invoiceInput({ issuer: { ...ISSUER_HK, postalCode: text(17) } }))).toEqual([
+      { code: 'too_long', path: ['issuer', 'postalCode'] },
+    ]);
+    expect(issuesOf(invoiceInput({ recipient: { ...RECIPIENT, postalCode: 9400 } }))).toEqual([
+      { code: 'invalid_type', path: ['recipient', 'postalCode'] },
+    ]);
   });
 });
 

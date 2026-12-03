@@ -21,6 +21,24 @@ export const RECIPIENT = {
   country: 'CH',
 } as const;
 
+/** A creditor other than the issuer: the holder of the account the payment goes to, e.g. the owner of the issuer. */
+export const CREDITOR = {
+  name: 'Simon Muster',
+  street: 'Musterstrasse',
+  buildingNumber: '1',
+  postalCode: '8000',
+  town: 'Seldwyla',
+  country: 'CH',
+} as const;
+
+/** An issuer in Hong Kong, a country without postal codes. */
+export const ISSUER_HK = {
+  name: 'Max Muster Limited',
+  street: '1 Muster Road',
+  town: 'Central',
+  country: 'HK',
+} as const;
+
 /** A QR-IBAN and a regular IBAN of the SIX examples, and a QR reference. */
 export const QR_IBAN = 'CH44 3199 9123 0008 8901 2';
 export const IBAN = 'CH58 0079 1123 0008 8901 2';

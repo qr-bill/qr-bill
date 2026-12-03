@@ -36,7 +36,7 @@ import {
 } from '../fields/fields.js';
 import { readItems } from '../items/items.validator.js';
 import { INVOICE_LABELS } from '../labels/labels.js';
-import { readIssuer, readRecipient } from '../parties/parties.validator.js';
+import { readCreditor, readIssuer, readRecipient } from '../parties/parties.validator.js';
 import { readTheme } from '../themes/themes.validator.js';
 import type {
   AddressWindow,
@@ -52,9 +52,10 @@ import { INVOICE_LIMITS } from './limits.js';
  * Validates and normalizes an invoice without throwing.
  *
  * Accepts `unknown`, so that a request body can be passed as is. The issuer and the recipient are checked with the
- * validators of the QR-bill, since they are also the creditor and the debtor of the payment part; the payment part
- * is checked by `validateQRBill` of `@qr-bill/core`, with the total of the invoice as its amount. Its codes are
- * reused for these fields.
+ * validators of the QR-bill, since they are also the creditor, unless `payment.creditor` names another one, and the
+ * debtor of the payment part; their postal code is required only when they are printed there. The payment part is
+ * checked by `validateQRBill` of `@qr-bill/core`, with the total of the invoice as its amount. Its codes are reused
+ * for these fields.
  *
  * @param input - The invoice to check, normally an {@link InvoiceInput}.
  * @returns Either `{ success: true, data }`, where `data` is the normalized, frozen {@link Invoice} with its totals
@@ -92,8 +93,12 @@ export function validateInvoice(input: unknown): InvoiceResult {
     issues,
   );
   const closing = readParagraph(input['closing'], ['closing'], L.closing, L.closingLines, issues);
-  const issuer = readIssuer(input['issuer'], issues);
-  const recipient = readRecipient(input['recipient'], issues);
+  // Who is printed on the payment part: the recipient as debtor, the issuer as creditor unless another one is named.
+  const payment = input['payment'];
+  const hasPayment = !isAbsent(payment);
+  const otherCreditor = isRecord(payment) && !isAbsent(payment['creditor']);
+  const issuer = readIssuer(input['issuer'], hasPayment && !otherCreditor, issues);
+  const recipient = readRecipient(input['recipient'], hasPayment, issues);
   const items = readItems(input['items'], issues);
   const pricesIncludeVAT = readBoolean(input['pricesIncludeVAT'], ['pricesIncludeVAT'], issues);
   const roundTo5Centimes = readBoolean(input['roundTo5Centimes'], ['roundTo5Centimes'], issues);
@@ -241,9 +246,10 @@ interface PaymentContext {
 }
 
 /**
- * Checks the payment part with `validateQRBill`, the issuer and the recipient being the creditor and the debtor,
- * and the total the amount. A total of 0.00 is a notification (chapter 4.4): its message becomes "DO NOT USE FOR
- * PAYMENT" in the language of the invoice. A negative total (a credit note) has no payment part.
+ * Checks the payment part with `validateQRBill`, the issuer, or the creditor it names, being the creditor and the
+ * recipient the debtor, and the total the amount. A total of 0.00 is a notification (chapter 4.4): its message
+ * becomes "DO NOT USE FOR PAYMENT" in the language of the invoice. A negative total (a credit note) has no payment
+ * part.
  */
 function readPayment(input: Record<string, unknown>, context: PaymentContext, issues: IssueList): QRBill | undefined {
   const value = input['payment'];
@@ -252,7 +258,11 @@ function readPayment(input: Record<string, unknown>, context: PaymentContext, is
     issues.add('invalid_type', ['payment'], 'Expected an object with at least an account');
     return undefined;
   }
+  // The creditor is the issuer, unless the payment part names another account holder, whose address is checked, and
+  // reported, here. An invalid one leaves its fields out, so that only the problems of the account are added below.
+  const named = value['creditor'];
   const issuer = isRecord(input['issuer']) ? input['issuer'] : {};
+  const creditor = isAbsent(named) ? issuer : (readCreditor(named, issues) ?? {});
   const recipient = isRecord(input['recipient']) ? input['recipient'] : undefined;
   const { language, total } = context;
   // The amount is checked with the lines; the payment part only receives a valid one. A total of 0.00 needs the
@@ -265,7 +275,7 @@ function readPayment(input: Record<string, unknown>, context: PaymentContext, is
       : `${context.title ?? INVOICE_LABELS[language ?? 'en'].invoice} ${context.number}`;
   const qrInput: Record<keyof QRBillInput, unknown> = {
     currency: context.currency ?? 'CHF',
-    creditor: { ...addressFields(issuer), account: value['account'] },
+    creditor: { ...addressFields(creditor), account: value['account'] },
     debtor: recipient === undefined ? undefined : addressFields(recipient),
     amount: total !== undefined && (payable || notification) ? toDecimal(total, AMOUNT_DECIMALS) : undefined,
     reference: value['reference'],
@@ -284,18 +294,21 @@ function readPayment(input: Record<string, unknown>, context: PaymentContext, is
 }
 
 /** The fields of an address, as given, for the QR-bill. */
-function addressFields(record: Record<string, unknown>): Record<keyof Address, unknown> {
+function addressFields(record: { readonly [K in keyof Address]?: unknown }): Record<keyof Address, unknown> {
   return {
-    name: record['name'],
-    street: record['street'],
-    buildingNumber: record['buildingNumber'],
-    postalCode: record['postalCode'],
-    town: record['town'],
-    country: record['country'],
+    name: record.name,
+    street: record.street,
+    buildingNumber: record.buildingNumber,
+    postalCode: record.postalCode,
+    town: record.town,
+    country: record.country,
   };
 }
 
-/** Where a problem of the QR-bill is in the invoice; `undefined` for the addresses, reported elsewhere. */
+/**
+ * Where a problem of the QR-bill is in the invoice; `undefined` for the addresses, reported with the issuer, the
+ * recipient or the creditor of the payment part.
+ */
 function paymentPath(path: IssuePath): IssuePath | undefined {
   const [first, second] = path;
   if (first === 'creditor') return second === 'account' ? ['payment', 'account'] : undefined;

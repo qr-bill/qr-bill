@@ -7,10 +7,16 @@
 import type { Address } from '@qr-bill/core';
 
 /**
- * The issuer of the invoice, who receives the payment. Its name and address are also the creditor of the payment
- * part: they follow the rules of the QR-bill (structured address, character set).
+ * The issuer of the invoice. Unless the payment part names another creditor ({@link InvoicePayment}), the issuer
+ * receives the payment: its name and address are then also the creditor of the payment part. They follow the rules
+ * of the QR-bill (structured address, character set) in any case.
  */
-export interface InvoiceIssuer extends Address {
+export interface InvoiceIssuer extends Omit<Address, 'postalCode'> {
+  /**
+   * Postal code, without country prefix, max. 16 characters. Required when the issuer is the creditor of the payment
+   * part, as the QR-bill requires; otherwise optional, for a country without postal codes.
+   */
+  readonly postalCode?: string | undefined;
   /**
    * The logo, as the bytes of a PNG or JPEG file, max. 2 MB. It is fitted in a box of 50 × 18 mm and embedded as it
    * is: about 591 × 213 pixels (300 dpi) is the best size, a larger image only makes the PDF heavier.
@@ -31,10 +37,15 @@ export interface InvoiceIssuer extends Address {
 }
 
 /**
- * The recipient of the invoice, who pays. Its name and address are also the debtor of the payment part: they follow
- * the rules of the QR-bill (structured address, character set).
+ * The recipient of the invoice, who pays. When the invoice has a payment part, its name and address are also the
+ * debtor of the payment part. They follow the rules of the QR-bill (structured address, character set) in any case.
  */
-export interface InvoiceRecipient extends Address {
+export interface InvoiceRecipient extends Omit<Address, 'postalCode'> {
+  /**
+   * Postal code, without country prefix, max. 16 characters. Required when the invoice has a payment part, as the
+   * QR-bill requires; otherwise optional, for a country without postal codes.
+   */
+  readonly postalCode?: string | undefined;
   /** A line above the name, e.g. "Madame"; max. 35 characters. */
   readonly salutation?: string | undefined;
   /** Up to 2 lines under the name on the invoice only, e.g. a department or "c/o"; max. 70 characters each. */
@@ -50,7 +61,9 @@ export interface InvoiceLogo {
 }
 
 /** The issuer of a valid invoice, normalized. */
-export interface InvoiceIssuerData extends Address {
+export interface InvoiceIssuerData extends Omit<Address, 'postalCode'> {
+  /** Postal code, absent when it was not required nor given. */
+  readonly postalCode?: string;
   /** The logo. */
   readonly logo?: InvoiceLogo;
   /** Lines under the name. */
@@ -68,7 +81,9 @@ export interface InvoiceIssuerData extends Address {
 }
 
 /** The recipient of a valid invoice, normalized. */
-export interface InvoiceRecipientData extends Address {
+export interface InvoiceRecipientData extends Omit<Address, 'postalCode'> {
+  /** Postal code, absent when it was not required nor given. */
+  readonly postalCode?: string;
   /** Line above the name. */
   readonly salutation?: string;
   /** Lines under the name. */
